@@ -1,0 +1,39 @@
+name: Ingest Knowledge Notes on Merge
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "notes/**/*.md"
+  workflow_dispatch:
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect changed notes and trigger Ingestion Agent
+        env:
+          KNOWLEDGE_SERVER_URL: ${{ secrets.KNOWLEDGE_SERVER_URL }}
+          KNOWLEDGE_API_KEY: ${{ secrets.KNOWLEDGE_API_KEY }}
+        run: |
+          if [ -z "$KNOWLEDGE_SERVER_URL" ] || [ -z "$KNOWLEDGE_API_KEY" ]; then
+            echo "Set KNOWLEDGE_SERVER_URL and KNOWLEDGE_API_KEY repo secrets to enable GitHub Actions ingestion."
+            exit 0
+          fi
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            CHANGED=$(find notes -name '*.md' | jq -R -s -c 'split("\n")[:-1]')
+            REMOVED='[]'
+          else
+            CHANGED=$(git diff --name-only --diff-filter=AM HEAD~1 HEAD -- 'notes/**/*.md' | jq -R -s -c 'split("\n")[:-1]')
+            REMOVED=$(git diff --name-only --diff-filter=D HEAD~1 HEAD -- 'notes/**/*.md' | jq -R -s -c 'split("\n")[:-1]')
+          fi
+
+          curl -fsS -X POST "${KNOWLEDGE_SERVER_URL}/api/ingest" \
+            -H "Authorization: Bearer ${KNOWLEDGE_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -d "{\"paths\": ${CHANGED}, \"removed\": ${REMOVED}, \"ref\": \"main\"}"
